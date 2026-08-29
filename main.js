@@ -1,5 +1,5 @@
 /*
- * Startup Metrics & Plugin Load Time Logger
+ * Startup Metrics Logger
  * Author: Hannes Delbeke
  * License: MIT
  */
@@ -592,7 +592,7 @@ class StartupMetricsSettingTab extends PluginSettingTab {
         const { containerEl } = this;
         containerEl.empty();
 
-        containerEl.createEl("h2", { text: "⏱️ Startup Metrics & Plugin Load Time Logger" });
+        containerEl.createEl("h2", { text: "⏱️ Startup Metrics Logger" });
         containerEl.createEl("p", {
             text: "This plugin tracks Obsidian's launch duration and breaks down the exact load time of every community plugin, writing structured logs designed for AI assistants and performance tuning.",
             cls: "setting-item-description"
