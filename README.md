@@ -1,6 +1,12 @@
 # Startup Metrics Logger
 
-A lightweight, dedicated Obsidian PKM plugin that measures Obsidian's launch performance, tracks the exact initialization time of every community plugin, and outputs **structured logs (JSON, Markdown, and JSONL)** specifically formatted for **AI consumption, automated performance monitoring, and vault optimization**.
+[![Obsidian Community Plugin](https://img.shields.io/badge/Obsidian-Community%20Directory-purple?logo=obsidian)](https://community.obsidian.md/plugins/startup-metrics-logger)
+[![GitHub release](https://img.shields.io/github/v/release/hannesdelbeke/obsidian-startup-metrics-logger)](https://github.com/hannesdelbeke/obsidian-startup-metrics-logger/releases)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
+A lightweight, dedicated Obsidian PKM plugin that measures launch performance, tracks the exact initialization time of every community plugin, and outputs **structured logs (JSON, Markdown, and JSONL)** specifically formatted for **AI consumption, automated performance monitoring, and vault optimization**.
+
+Available in the official **[Obsidian Community Plugins Directory](https://community.obsidian.md/plugins/startup-metrics-logger)**.
 
 ---
 
@@ -134,15 +140,18 @@ sample markdown output:
 
 ## 📦 Installation
 
-### Option 1: Direct Copy into Vault (Recommended)
-1. Copy the `obsidian-startup-metrics-logger` folder into your vault's plugin directory:
+### Option 1: Install from Community Directory (Recommended)
+1. Open Obsidian and go to **Settings > Community plugins**.
+2. Make sure **Restricted Mode** is turned off.
+3. Click **Browse** and search for **`Startup Metrics Logger`** (or open [community.obsidian.md/plugins/startup-metrics-logger](https://community.obsidian.md/plugins/startup-metrics-logger)).
+4. Click **Install**, then **Enable**.
+5. *(Recommended)* In **Settings > Community plugins**, toggle on **"Debug startup time"** to allow the plugin to capture exact cold-start numbers on every restart.
+
+### Option 2: Manual Installation (GitHub Release)
+1. Download `main.js`, `manifest.json`, and `styles.css` from the latest [Release](https://github.com/hannesdelbeke/obsidian-startup-metrics-logger/releases).
+2. Copy the files into your vault's plugins folder:
    `<Your-Vault>/.obsidian/plugins/startup-metrics-logger/`
-2. Ensure the following 3 files are inside:
-   - `manifest.json`
-   - `main.js`
-   - `styles.css`
-3. In Obsidian, go to **Settings > Community plugins**, enable Community plugins (turn off Restricted Mode), and toggle **Startup Metrics & Plugin Load Time Logger** to **ON**.
-4. *(Recommended)* In **Settings > Community plugins**, enable **"Debug startup time"** to allow the plugin to capture exact cold-start numbers on every restart.
+3. In Obsidian, go to **Settings > Community plugins** and toggle **Startup Metrics Logger** to **ON**.
 
 ---
 
