@@ -12,6 +12,50 @@ Obsidian already has a built-in *"Debug startup time"* option (`Settings > Commu
 - It provides no historical logs or trend tracking.
 - An AI assistant or external script cannot inspect or analyze it without a structured file in your vault.
 
+this plugin let's AI's access startup time of plugins:
+
+```
+ It worked! The auto-prioritization successfully placed the logger first, allowing it to capture every plugin during
+  cold boot.
+
+  Here is the breakdown of your latest startup at 08:11:36 UTC:
+  ──────
+  ### 📊 Startup Overview
+
+   Metric                            | Duration           | Notes
+  -----------------------------------|--------------------|-----------------------------------------------------------
+   🚀 Time to Layout Ready           | 2,534.9 ms (~2.5s) | Total time until the vault workspace became interactive
+   🔌 Total Community Plugins Load   | 359.6 ms           | Cumulative time spent initializing all 15 enabled plugins
+   ⚡ Core Obsidian & Vault Indexing | 2,175.3 ms         | Time spent on core engine, cache reading, and workspace
+                                     |                    | restoration
+  ──────
+  ### 🧩 Top Plugins by Startup Load Time
+
+    1. Iconize (obsidian-icon-folder)  ████░░░░░░  141.0 ms  (39.2%)
+    2. Git (obsidian-git)              ███░░░░░░░   95.4 ms  (26.5%)
+    3. Dataview (dataview)             ██░░░░░░░░   55.7 ms  (15.5%)
+    4. Plugin Groups                   ░░░░░░░░░░   10.3 ms  (2.9%)
+    5. Recent Files                    ░░░░░░░░░░    8.8 ms  (2.4%)
+    6. JavaScript Init                 ░░░░░░░░░░    8.6 ms  (2.4%)
+    7. Remember cursor position        ░░░░░░░░░░    8.1 ms  (2.3%)
+    8. Homepage                        ░░░░░░░░░░    8.0 ms  (2.2%)
+    ... [7 other fast plugins < 7ms each]
+  ──────
+  ### 🤖 Key Takeaways:
+
+  1. Top 3 Bottlenecks: Iconize (141ms), Git (95.4ms), and Dataview (55.7ms) together account for 81.2% of your total
+  plugin load time.
+  2. Overall Health: At ~2.5s total layout ready, your vault is loading fast.
+  3. Automated Logging: The logs were automatically written to:
+      • 📄 startup-metrics.md
+      • 🤖 startup-metrics.json
+      • 📜 startup-history.jsonl (recorded entry #4 with full telemetry).
+```
+
+
+
+
+
 **Startup Metrics Logger** solves this by:
 1. **Capturing Obsidian's startup measurements** automatically.
 2. **Hooking dynamic plugin loads & offering a live 1-click Benchmark Profiler**.
