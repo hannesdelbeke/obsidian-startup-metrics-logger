@@ -1,6 +1,6 @@
 /*
  * Startup Metrics & Plugin Load Time Logger
- * Author: Antigravity
+ * Author: Hannes Delbeke
  * License: MIT
  */
 
