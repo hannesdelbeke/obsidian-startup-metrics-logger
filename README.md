@@ -102,6 +102,26 @@ sample markdown output:
 
 ---
 
+## ⚡ How Plugin Load Order Works (Loading First)
+
+Obsidian initializes community plugins **sequentially in the exact array order** defined in:
+`.obsidian/community-plugins.json`
+
+For **Startup Metrics Logger** to intercept and accurately measure every community plugin as it loads during boot, it **must run first** (`index 0`).
+
+* **Automatic Priority (Enabled by default):** The plugin includes an **Auto-Prioritize First In Load Order** setting. Whenever Obsidian launches or settings are updated, the plugin automatically ensures it is at the very top of `community-plugins.json`.
+* **Manual Verification:** If you manage your plugin order manually, ensure `"startup-metrics-logger"` is at the top of `.obsidian/community-plugins.json`:
+  ```json
+  [
+    "startup-metrics-logger",
+    "obsidian-git",
+    "dataview",
+    ...
+  ]
+  ```
+
+---
+
 ## 🤖 Log Outputs for AI Ingestion
 
 ### 1. `startup-metrics.json` (Machine-Readable)
@@ -181,6 +201,7 @@ Includes:
 
 ## 🛠️ Settings Configuration
 
+- **Auto-Prioritize First In Load Order:** Automatically keeps this plugin at the top (index 0) of `community-plugins.json` so it loads before all other plugins.
 - **Auto-log on startup:** Toggles automatic generation of logs on every boot.
 - **Log file paths:** Customize file paths for `startup-metrics.json`, `startup-metrics.md`, and `startup-history.jsonl`.
 - **Slow Plugin Threshold (ms):** Customize threshold (default 50ms) to flag bottleneck plugins.
