@@ -1,4 +1,4 @@
-# ⏱️ Startup Metrics & Plugin Load Time Logger for Obsidian
+# Startup Metrics Logger
 
 A lightweight, dedicated Obsidian PKM plugin that measures Obsidian's launch performance, tracks the exact initialization time of every community plugin, and outputs **structured logs (JSON, Markdown, and JSONL)** specifically formatted for **AI consumption, automated performance monitoring, and vault optimization**.
 

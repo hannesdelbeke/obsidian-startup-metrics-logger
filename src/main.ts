@@ -78,20 +78,25 @@ const DEFAULT_SETTINGS: StartupMetricsSettings = {
     notifyOnSlowPlugins: true,
 };
 
-interface InternalPluginManifest {
-    id?: string;
-    name?: string;
-    version?: string;
+interface PluginManifestItem {
+    id: string;
+    name: string;
+    version: string;
     author?: string;
+    description?: string;
 }
 
-interface InternalPluginManager {
-    manifests?: Record<string, InternalPluginManifest>;
-    enabledPlugins?: Set<string>;
-    plugins?: Record<string, unknown>;
-    loadPlugin?: (id: string) => Promise<unknown>;
-    enablePlugin?: (id: string) => Promise<void>;
-    disablePlugin?: (id: string) => Promise<void>;
+interface PluginManagerInternals {
+    manifests: Record<string, PluginManifestItem>;
+    enabledPlugins: Set<string>;
+    plugins: Record<string, unknown>;
+    loadPlugin(id: string): Promise<unknown>;
+    enablePlugin(id: string): Promise<void>;
+    disablePlugin(id: string): Promise<void>;
+}
+
+interface ExtendedApp extends App {
+    plugins: PluginManagerInternals;
 }
 
 export default class StartupMetricsPlugin extends Plugin {
@@ -122,8 +127,8 @@ export default class StartupMetricsPlugin extends Plugin {
         this.app.workspace.onLayoutReady(() => {
             this.layoutReadyTimestamp = performance.now();
             
-            window.setTimeout(async () => {
-                await this.processStartupMetrics();
+            window.setTimeout((): void => {
+                void this.processStartupMetrics();
             }, 1200);
         });
 
@@ -131,7 +136,7 @@ export default class StartupMetricsPlugin extends Plugin {
         this.addCommand({
             id: "log-startup-metrics-now",
             name: "Log current startup metrics to file",
-            callback: async () => {
+            callback: async (): Promise<void> => {
                 await this.processStartupMetrics(true);
                 new Notice("Startup metrics written to logs!");
             }
@@ -140,7 +145,7 @@ export default class StartupMetricsPlugin extends Plugin {
         this.addCommand({
             id: "benchmark-all-plugins",
             name: "Run full plugin benchmark (measure load times)",
-            callback: async () => {
+            callback: async (): Promise<void> => {
                 await this.runFullBenchmark();
             }
         });
@@ -148,7 +153,7 @@ export default class StartupMetricsPlugin extends Plugin {
         this.addCommand({
             id: "open-markdown-report",
             name: "Open latest startup metrics report (Markdown)",
-            callback: async () => {
+            callback: async (): Promise<void> => {
                 await this.openLogFile(this.settings.markdownLogPath);
             }
         });
@@ -156,7 +161,7 @@ export default class StartupMetricsPlugin extends Plugin {
         this.addCommand({
             id: "copy-ai-diagnostic-summary",
             name: "Copy AI diagnostic summary to clipboard",
-            callback: async () => {
+            callback: async (): Promise<void> => {
                 const report = this.generateMetricsReport();
                 const aiSummary = this.generateAiDiagnosticPrompt(report);
                 await navigator.clipboard.writeText(aiSummary);
@@ -177,7 +182,7 @@ export default class StartupMetricsPlugin extends Plugin {
     }
 
     async loadSettings(): Promise<void> {
-        const data = await this.loadData() as Partial<StartupMetricsSettings> | null;
+        const data = (await this.loadData()) as Partial<StartupMetricsSettings> | null;
         this.settings = Object.assign({}, DEFAULT_SETTINGS, data);
     }
 
@@ -187,14 +192,14 @@ export default class StartupMetricsPlugin extends Plugin {
 
     public async ensureFirstInLoadOrder(): Promise<void> {
         try {
-            const configDir = this.app.vault.configDir || ".obsidian";
+            const configDir = this.app.vault.configDir;
             const cpPath = `${configDir}/community-plugins.json`;
             const adapter = this.app.vault.adapter;
             if (await adapter.exists(cpPath)) {
                 const raw = await adapter.read(cpPath);
                 const plugins = JSON.parse(raw) as string[];
                 if (Array.isArray(plugins) && plugins.length > 0 && plugins[0] !== this.manifest.id) {
-                    const filtered = plugins.filter(id => id !== this.manifest.id);
+                    const filtered = plugins.filter((id: string) => id !== this.manifest.id);
                     filtered.unshift(this.manifest.id);
                     await adapter.write(cpPath, JSON.stringify(filtered, null, 2));
                 }
@@ -204,8 +209,13 @@ export default class StartupMetricsPlugin extends Plugin {
         }
     }
 
+    private getExtendedApp(): ExtendedApp {
+        return this.app as ExtendedApp;
+    }
+
     private hookPluginLoader(): void {
-        const pluginsObj = (this.app as { plugins?: InternalPluginManager }).plugins;
+        const extendedApp = this.getExtendedApp();
+        const pluginsObj = extendedApp.plugins;
         if (!pluginsObj || typeof pluginsObj.loadPlugin !== "function") return;
 
         this.originalLoadPlugin = pluginsObj.loadPlugin.bind(pluginsObj);
@@ -217,12 +227,12 @@ export default class StartupMetricsPlugin extends Plugin {
                 return await originalFn(id);
             } finally {
                 const duration = performance.now() - start;
-                const manifest = (pluginsObj.manifests && pluginsObj.manifests[id]) || {};
+                const manifest = pluginsObj.manifests?.[id];
                 this.capturedPluginTimings.set(id, {
                     id,
-                    name: manifest.name || id,
-                    version: manifest.version || "unknown",
-                    author: manifest.author || "",
+                    name: manifest?.name ?? id,
+                    version: manifest?.version ?? "unknown",
+                    author: manifest?.author ?? "",
                     loadTimeMs: Math.round(duration * 100) / 100,
                     source: "interception"
                 });
@@ -231,7 +241,8 @@ export default class StartupMetricsPlugin extends Plugin {
     }
 
     private unhookPluginLoader(): void {
-        const pluginsObj = (this.app as { plugins?: InternalPluginManager }).plugins;
+        const extendedApp = this.getExtendedApp();
+        const pluginsObj = extendedApp.plugins;
         if (pluginsObj && this.originalLoadPlugin) {
             pluginsObj.loadPlugin = this.originalLoadPlugin;
             this.originalLoadPlugin = null;
@@ -245,8 +256,8 @@ export default class StartupMetricsPlugin extends Plugin {
             if (lower.includes("startup time") || lower.includes("community plugins") || (text.includes("ms") && text.includes("\n"))) {
                 this.nativeDebugNoticeDetected = true;
                 const lines = text.split("\n");
-                const pluginsObj = (this.app as { plugins?: InternalPluginManager }).plugins || {};
-                const manifests = pluginsObj.manifests || {};
+                const extendedApp = this.getExtendedApp();
+                const manifests = extendedApp.plugins?.manifests ?? {};
 
                 for (const line of lines) {
                     const match = line.match(/^\s*([^:\d][^:]*?)\s*:\s*([\d.]+)\s*ms/i);
@@ -282,34 +293,39 @@ export default class StartupMetricsPlugin extends Plugin {
                 }
 
                 if (this.settings.autoDismissNotice && noticeEl) {
-                    window.setTimeout(() => {
+                    window.setTimeout((): void => {
                         noticeEl.remove();
                     }, (this.settings.autoDismissDelaySeconds || 5) * 1000);
                 }
             }
         };
 
-        const existingNotices = document.querySelectorAll(".notice");
-        existingNotices.forEach((el) => {
-            if (el instanceof HTMLElement) {
+        const existingNotices = document.getElementsByClassName("notice");
+        for (let i = 0; i < existingNotices.length; i++) {
+            const item = existingNotices.item(i);
+            if (item && item.nodeType === Node.ELEMENT_NODE) {
+                const el = item as HTMLElement;
                 parseNoticeText(el.textContent || "", el);
             }
-        });
+        }
 
-        this.noticeObserver = new MutationObserver((mutations) => {
+        this.noticeObserver = new MutationObserver((mutations: MutationRecord[]): void => {
             for (const mutation of mutations) {
-                mutation.addedNodes.forEach((node) => {
+                mutation.addedNodes.forEach((node: Node): void => {
                     if (node.nodeType === Node.ELEMENT_NODE) {
                         const el = node as HTMLElement;
-                        if (el.classList && el.classList.contains("notice")) {
+                        if (el.classList?.contains("notice")) {
                             parseNoticeText(el.textContent || "", el);
-                        } else if (el.querySelectorAll) {
-                            const subNotices = el.querySelectorAll(".notice");
-                            subNotices.forEach((sub) => {
-                                if (sub instanceof HTMLElement) {
-                                    parseNoticeText(sub.textContent || "", sub);
+                        } else {
+                            const subNotices = el.getElementsByClassName?.("notice");
+                            if (subNotices) {
+                                for (let j = 0; j < subNotices.length; j++) {
+                                    const subEl = subNotices.item(j) as HTMLElement | null;
+                                    if (subEl) {
+                                        parseNoticeText(subEl.textContent || "", subEl);
+                                    }
                                 }
-                            });
+                            }
                         }
                     }
                 });
@@ -360,24 +376,24 @@ export default class StartupMetricsPlugin extends Plugin {
     }
 
     public generateMetricsReport(): StartupMetricsReport {
-        const pluginsObj = (this.app as { plugins?: InternalPluginManager }).plugins || {};
-        const manifests = pluginsObj.manifests || {};
-        const enabledPluginsSet: Set<string> = pluginsObj.enabledPlugins || new Set();
+        const extendedApp = this.getExtendedApp();
+        const manifests = extendedApp.plugins?.manifests ?? {};
+        const enabledPluginsSet: Set<string> = extendedApp.plugins?.enabledPlugins ?? new Set<string>();
 
         const pluginsList: PluginTimingData[] = [];
         let combinedPluginsMs = 0;
 
         for (const id of enabledPluginsSet) {
-            const manifest = manifests[id] || {};
+            const manifest = manifests[id];
             const captured = this.capturedPluginTimings.get(id);
             const loadMs = captured ? captured.loadTimeMs : 0;
             combinedPluginsMs += loadMs;
 
             pluginsList.push({
                 id,
-                name: manifest.name || id,
-                version: manifest.version || "unknown",
-                author: manifest.author || "",
+                name: manifest?.name ?? id,
+                version: manifest?.version ?? "unknown",
+                author: manifest?.author ?? "",
                 loadTimeMs: loadMs,
                 source: captured ? captured.source : "interception"
             });
@@ -533,7 +549,8 @@ AI Instructions: Please analyze this startup breakdown and recommend specific pe
     }
 
     public async runFullBenchmark(): Promise<void> {
-        const pluginsObj = (this.app as { plugins?: InternalPluginManager }).plugins;
+        const extendedApp = this.getExtendedApp();
+        const pluginsObj = extendedApp.plugins;
         if (!pluginsObj) {
             new Notice("Plugin manager not accessible.");
             return;
@@ -549,8 +566,8 @@ AI Instructions: Please analyze this startup breakdown and recommend specific pe
 
         for (let i = 0; i < enabledPlugins.length; i++) {
             const pluginId = enabledPlugins[i];
-            const manifest = pluginsObj.manifests?.[pluginId] || {};
-            const pluginName = manifest.name || pluginId;
+            const manifest = pluginsObj.manifests?.[pluginId];
+            const pluginName = manifest?.name ?? pluginId;
 
             if (pluginId === this.manifest.id) {
                 continue;
@@ -573,8 +590,8 @@ AI Instructions: Please analyze this startup breakdown and recommend specific pe
                 this.capturedPluginTimings.set(pluginId, {
                     id: pluginId,
                     name: pluginName,
-                    version: manifest.version || "unknown",
-                    author: manifest.author || "",
+                    version: manifest?.version ?? "unknown",
+                    author: manifest?.author ?? "",
                     loadTimeMs: loadDuration,
                     source: "benchmark"
                 });
@@ -653,11 +670,6 @@ class StartupMetricsSettingTab extends PluginSettingTab {
         const { containerEl } = this;
         containerEl.empty();
 
-        new Setting(containerEl)
-            .setName("Startup Metrics Logger")
-            .setDesc("Tracks launch duration and breaks down the exact load time of every community plugin, writing structured logs designed for AI assistants and performance tuning.")
-            .setHeading();
-
         // Quick Benchmark Box
         const benchmarkBox = containerEl.createDiv({ cls: "startup-metrics-benchmark-box" });
         new Setting(benchmarkBox)
@@ -671,7 +683,7 @@ class StartupMetricsSettingTab extends PluginSettingTab {
             .addButton(btn => {
                 btn.setButtonText("Run Benchmark Now")
                    .setCta()
-                   .onClick(async () => {
+                   .onClick(async (): Promise<void> => {
                        btn.setDisabled(true);
                        btn.setButtonText("Benchmarking...");
                        await this.plugin.runFullBenchmark();
@@ -685,7 +697,7 @@ class StartupMetricsSettingTab extends PluginSettingTab {
             .setDesc("View the latest generated visual markdown performance report.")
             .addButton(btn => {
                 btn.setButtonText("Open Report")
-                   .onClick(async () => {
+                   .onClick(async (): Promise<void> => {
                        await this.plugin.openLogFile(this.plugin.settings.markdownLogPath);
                    });
             });
@@ -698,25 +710,27 @@ class StartupMetricsSettingTab extends PluginSettingTab {
         new Setting(containerEl)
             .setName("Auto-Prioritize First In Load Order")
             .setDesc("Automatically keeps Startup Metrics Logger at the very top (index 0) of community-plugins.json so it always initializes first and can time all subsequent plugins.")
-            .addToggle(toggle => toggle
-                .setValue(this.plugin.settings.autoPrioritizeLoadOrder)
-                .onChange(async val => {
-                    this.plugin.settings.autoPrioritizeLoadOrder = val;
-                    if (val) {
-                        await this.plugin.ensureFirstInLoadOrder();
-                    }
-                    await this.plugin.saveSettings();
-                }));
+            .addToggle(toggle => {
+                toggle.setValue(this.plugin.settings.autoPrioritizeLoadOrder)
+                      .onChange(async (val: boolean): Promise<void> => {
+                          this.plugin.settings.autoPrioritizeLoadOrder = val;
+                          if (val) {
+                              await this.plugin.ensureFirstInLoadOrder();
+                          }
+                          await this.plugin.saveSettings();
+                      });
+            });
 
         new Setting(containerEl)
             .setName("Auto-log on startup")
             .setDesc("Automatically record and write startup metrics whenever the application launches.")
-            .addToggle(toggle => toggle
-                .setValue(this.plugin.settings.enableAutoLogOnStartup)
-                .onChange(async val => {
-                    this.plugin.settings.enableAutoLogOnStartup = val;
-                    await this.plugin.saveSettings();
-                }));
+            .addToggle(toggle => {
+                toggle.setValue(this.plugin.settings.enableAutoLogOnStartup)
+                      .onChange(async (val: boolean): Promise<void> => {
+                          this.plugin.settings.enableAutoLogOnStartup = val;
+                          await this.plugin.saveSettings();
+                      });
+            });
 
         // Logging Settings
         new Setting(containerEl)
@@ -726,65 +740,71 @@ class StartupMetricsSettingTab extends PluginSettingTab {
         new Setting(containerEl)
             .setName("Generate JSON Log (For AI & Automation)")
             .setDesc("Write structured, machine-readable JSON metrics.")
-            .addToggle(toggle => toggle
-                .setValue(this.plugin.settings.enableJsonLog)
-                .onChange(async val => {
-                    this.plugin.settings.enableJsonLog = val;
-                    await this.plugin.saveSettings();
-                }));
+            .addToggle(toggle => {
+                toggle.setValue(this.plugin.settings.enableJsonLog)
+                      .onChange(async (val: boolean): Promise<void> => {
+                          this.plugin.settings.enableJsonLog = val;
+                          await this.plugin.saveSettings();
+                      });
+            });
 
         new Setting(containerEl)
             .setName("JSON Log File Path")
             .setDesc("Relative path in vault where startup-metrics.json will be saved.")
-            .addText(text => text
-                .setPlaceholder("startup-metrics.json")
-                .setValue(this.plugin.settings.jsonLogPath)
-                .onChange(async val => {
-                    this.plugin.settings.jsonLogPath = val.trim() || "startup-metrics.json";
-                    await this.plugin.saveSettings();
-                }));
+            .addText(text => {
+                text.setPlaceholder("startup-metrics.json")
+                    .setValue(this.plugin.settings.jsonLogPath)
+                    .onChange(async (val: string): Promise<void> => {
+                        this.plugin.settings.jsonLogPath = val.trim() || "startup-metrics.json";
+                        await this.plugin.saveSettings();
+                    });
+            });
 
         new Setting(containerEl)
             .setName("Generate Markdown Report")
             .setDesc("Write a clean, readable Markdown table with status badges and AI diagnostic tips.")
-            .addToggle(toggle => toggle
-                .setValue(this.plugin.settings.enableMarkdownLog)
-                .onChange(async val => {
-                    this.plugin.settings.enableMarkdownLog = val;
-                    await this.plugin.saveSettings();
-                }));
+            .addToggle(toggle => {
+                toggle.setValue(this.plugin.settings.enableMarkdownLog)
+                      .onChange(async (val: boolean): Promise<void> => {
+                          this.plugin.settings.enableMarkdownLog = val;
+                          await this.plugin.saveSettings();
+                      });
+            });
 
         new Setting(containerEl)
             .setName("Markdown Report File Path")
             .setDesc("Relative path in vault where startup-metrics.md will be saved.")
-            .addText(text => text
-                .setPlaceholder("startup-metrics.md")
-                .setValue(this.plugin.settings.markdownLogPath)
-                .onChange(async val => {
-                    this.plugin.settings.markdownLogPath = val.trim() || "startup-metrics.md";
-                    await this.plugin.saveSettings();
-                }));
+            .addText(text => {
+                text.setPlaceholder("startup-metrics.md")
+                    .setValue(this.plugin.settings.markdownLogPath)
+                    .onChange(async (val: string): Promise<void> => {
+                        this.plugin.settings.markdownLogPath = val.trim() || "startup-metrics.md";
+                        await this.plugin.saveSettings();
+                    });
+            });
 
         new Setting(containerEl)
             .setName("Append to JSONL History")
             .setDesc("Maintain an append-only historical log of all startups to track performance degradation over time.")
-            .addToggle(toggle => toggle
-                .setValue(this.plugin.settings.enableJsonlHistory)
-                .onChange(async val => {
-                    this.plugin.settings.enableJsonlHistory = val;
-                    await this.plugin.saveSettings();
-                }));
+            .addToggle(toggle => {
+                toggle.setValue(this.plugin.settings.enableJsonlHistory)
+                      .onChange(async (val: boolean): Promise<void> => {
+                          this.plugin.settings.enableJsonlHistory = val;
+                          await this.plugin.saveSettings();
+                      });
+            });
 
         new Setting(containerEl)
             .setName("JSONL History File Path")
             .setDesc("Relative path in vault where historical JSONL logs will be appended.")
-            .addText(text => text
-                .setPlaceholder("startup-history.jsonl")
-                .setValue(this.plugin.settings.historyLogPath)
-                .onChange(async val => {
-                    this.plugin.settings.historyLogPath = val.trim() || "startup-history.jsonl";
-                    await this.plugin.saveSettings();
-                }));
+            .addText(text => {
+                text.setPlaceholder("startup-history.jsonl")
+                    .setValue(this.plugin.settings.historyLogPath)
+                    .onChange(async (val: string): Promise<void> => {
+                        this.plugin.settings.historyLogPath = val.trim() || "startup-history.jsonl";
+                        await this.plugin.saveSettings();
+                    });
+            });
 
         // Diagnostic Thresholds
         new Setting(containerEl)
@@ -794,43 +814,47 @@ class StartupMetricsSettingTab extends PluginSettingTab {
         new Setting(containerEl)
             .setName("Slow Plugin Threshold (ms)")
             .setDesc("Flag plugins that take longer than this threshold as slow bottlenecks.")
-            .addSlider(slider => slider
-                .setLimits(10, 500, 10)
-                .setValue(this.plugin.settings.slowPluginThresholdMs)
-                .onChange(async val => {
-                    this.plugin.settings.slowPluginThresholdMs = val;
-                    await this.plugin.saveSettings();
-                }));
+            .addSlider(slider => {
+                slider.setLimits(10, 500, 10)
+                      .setValue(this.plugin.settings.slowPluginThresholdMs)
+                      .onChange(async (val: number): Promise<void> => {
+                          this.plugin.settings.slowPluginThresholdMs = val;
+                          await this.plugin.saveSettings();
+                      });
+            });
 
         new Setting(containerEl)
             .setName("Notify on slow plugins")
             .setDesc("Display an in-app notice on startup if slow plugins are detected.")
-            .addToggle(toggle => toggle
-                .setValue(this.plugin.settings.notifyOnSlowPlugins)
-                .onChange(async val => {
-                    this.plugin.settings.notifyOnSlowPlugins = val;
-                    await this.plugin.saveSettings();
-                }));
+            .addToggle(toggle => {
+                toggle.setValue(this.plugin.settings.notifyOnSlowPlugins)
+                      .onChange(async (val: boolean): Promise<void> => {
+                          this.plugin.settings.notifyOnSlowPlugins = val;
+                          await this.plugin.saveSettings();
+                      });
+            });
 
         new Setting(containerEl)
             .setName("Auto-dismiss Debug Startup Notice")
             .setDesc("Automatically close native startup time notice popup after a delay.")
-            .addToggle(toggle => toggle
-                .setValue(this.plugin.settings.autoDismissNotice)
-                .onChange(async val => {
-                    this.plugin.settings.autoDismissNotice = val;
-                    await this.plugin.saveSettings();
-                }));
+            .addToggle(toggle => {
+                toggle.setValue(this.plugin.settings.autoDismissNotice)
+                      .onChange(async (val: boolean): Promise<void> => {
+                          this.plugin.settings.autoDismissNotice = val;
+                          await this.plugin.saveSettings();
+                      });
+            });
 
         new Setting(containerEl)
             .setName("Notice Dismiss Delay (seconds)")
             .setDesc("How many seconds to wait before dismissing the notice.")
-            .addSlider(slider => slider
-                .setLimits(1, 30, 1)
-                .setValue(this.plugin.settings.autoDismissDelaySeconds)
-                .onChange(async val => {
-                    this.plugin.settings.autoDismissDelaySeconds = val;
-                    await this.plugin.saveSettings();
-                }));
+            .addSlider(slider => {
+                slider.setLimits(1, 30, 1)
+                      .setValue(this.plugin.settings.autoDismissDelaySeconds)
+                      .onChange(async (val: number): Promise<void> => {
+                          this.plugin.settings.autoDismissDelaySeconds = val;
+                          await this.plugin.saveSettings();
+                      });
+            });
     }
 }

@@ -1,6 +1,6 @@
 {
   "name": "startup-metrics-logger",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Tracks startup time and per-plugin load breakdown, writing structured JSON and Markdown logs for AI analysis and optimization.",
   "main": "main.js",
   "scripts": {
