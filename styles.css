@@ -1,0 +1,41 @@
+/* Startup Metrics Logger Styles */
+.startup-metrics-settings-header {
+    margin-top: 1.5em;
+    margin-bottom: 0.5em;
+    font-weight: bold;
+    color: var(--text-accent);
+}
+
+.startup-metrics-benchmark-box {
+    padding: 12px 16px;
+    background-color: var(--background-secondary);
+    border-radius: 8px;
+    margin: 10px 0 20px 0;
+    border: 1px solid var(--background-modifier-border);
+}
+
+.startup-metrics-stat-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 10px;
+    margin: 12px 0;
+}
+
+.startup-metrics-stat-card {
+    padding: 10px;
+    background-color: var(--background-primary);
+    border-radius: 6px;
+    border: 1px solid var(--background-modifier-border);
+    text-align: center;
+}
+
+.startup-metrics-stat-val {
+    font-size: 1.4em;
+    font-weight: bold;
+    color: var(--text-accent);
+}
+
+.startup-metrics-stat-label {
+    font-size: 0.85em;
+    color: var(--text-muted);
+}

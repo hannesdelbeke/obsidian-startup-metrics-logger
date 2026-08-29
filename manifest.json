@@ -1,0 +1,10 @@
+{
+  "id": "startup-metrics-logger",
+  "name": "Startup Metrics & Plugin Load Time Logger",
+  "version": "1.0.0",
+  "minAppVersion": "0.15.0",
+  "description": "Tracks Obsidian startup time & per-plugin load breakdown, writing structured JSON and Markdown logs for AI analysis and optimization.",
+  "author": "Antigravity",
+  "authorUrl": "https://github.com",
+  "isDesktopOnly": false
+}

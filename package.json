@@ -1,0 +1,27 @@
+{
+  "name": "obsidian-startup-metrics-logger",
+  "version": "1.0.0",
+  "description": "Obsidian plugin to track and log startup and per-plugin load times for AI inspection.",
+  "main": "main.js",
+  "scripts": {
+    "build": "node esbuild.config.mjs",
+    "dev": "node esbuild.config.mjs dev"
+  },
+  "keywords": [
+    "obsidian",
+    "obsidian-plugin",
+    "startup",
+    "performance",
+    "benchmark",
+    "metrics",
+    "ai"
+  ],
+  "author": "Antigravity",
+  "license": "MIT",
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "esbuild": "^0.21.0",
+    "obsidian": "latest",
+    "typescript": "^5.4.0"
+  }
+}
