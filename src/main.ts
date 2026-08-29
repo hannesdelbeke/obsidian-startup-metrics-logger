@@ -50,6 +50,7 @@ interface StartupMetricsReport {
 
 interface StartupMetricsSettings {
     enableAutoLogOnStartup: boolean;
+    autoPrioritizeLoadOrder: boolean;
     enableJsonLog: boolean;
     enableMarkdownLog: boolean;
     enableJsonlHistory: boolean;
@@ -64,6 +65,7 @@ interface StartupMetricsSettings {
 
 const DEFAULT_SETTINGS: StartupMetricsSettings = {
     enableAutoLogOnStartup: true,
+    autoPrioritizeLoadOrder: true,
     enableJsonLog: true,
     enableMarkdownLog: true,
     enableJsonlHistory: true,
@@ -89,13 +91,18 @@ export default class StartupMetricsPlugin extends Plugin {
         this.startupTimeOrigin = performance.timeOrigin || (performance.timing ? performance.timing.navigationStart : Date.now());
         await this.loadSettings();
 
-        // 1. Hook into app.plugins.loadPlugin for dynamic and late-loading plugins
+        // 1. Hook into app.plugins.loadPlugin immediately to time all subsequent plugin loads
         this.hookPluginLoader();
 
-        // 2. Observe DOM notices to capture Obsidian's native "Debug startup time" notice
+        // 2. Ensure this plugin is at index 0 of community-plugins.json for future boots
+        if (this.settings.autoPrioritizeLoadOrder) {
+            await this.ensureFirstInLoadOrder();
+        }
+
+        // 3. Observe DOM notices to capture Obsidian's native "Debug startup time" notice if present
         this.setupNoticeObserver();
 
-        // 3. Register onLayoutReady to record startup completion
+        // 4. Register onLayoutReady to record startup completion and write logs
         this.app.workspace.onLayoutReady(() => {
             this.layoutReadyTimestamp = performance.now();
             
@@ -105,7 +112,7 @@ export default class StartupMetricsPlugin extends Plugin {
             }, 1200);
         });
 
-        // 4. Register commands
+        // 5. Register commands
         this.addCommand({
             id: "log-startup-metrics-now",
             name: "Log current startup metrics to file",
@@ -142,7 +149,7 @@ export default class StartupMetricsPlugin extends Plugin {
             }
         });
 
-        // 5. Add Settings Tab
+        // 6. Add Settings Tab
         this.addSettingTab(new StartupMetricsSettingTab(this.app, this));
     }
 
@@ -160,6 +167,26 @@ export default class StartupMetricsPlugin extends Plugin {
 
     async saveSettings() {
         await this.saveData(this.settings);
+    }
+
+    public async ensureFirstInLoadOrder() {
+        try {
+            const configDir = (this.app.vault as any).configDir || ".obsidian";
+            const cpPath = `${configDir}/community-plugins.json`;
+            const adapter = this.app.vault.adapter;
+            if (await adapter.exists(cpPath)) {
+                const raw = await adapter.read(cpPath);
+                const plugins: string[] = JSON.parse(raw);
+                if (Array.isArray(plugins) && plugins.length > 0 && plugins[0] !== this.manifest.id) {
+                    const filtered = plugins.filter(id => id !== this.manifest.id);
+                    filtered.unshift(this.manifest.id);
+                    await adapter.write(cpPath, JSON.stringify(filtered, null, 2));
+                    console.log(`[Startup Metrics Logger] Repositioned '${this.manifest.id}' to index 0 in ${cpPath}`);
+                }
+            }
+        } catch (err) {
+            console.error("[Startup Metrics Logger] Error maintaining first position in load order:", err);
+        }
     }
 
     private hookPluginLoader() {
@@ -209,14 +236,12 @@ export default class StartupMetricsPlugin extends Plugin {
                 const manifests = pluginsObj.manifests || {};
 
                 for (const line of lines) {
-                    // Match "Plugin Name: 45ms" or "id: 45.2ms" or "Plugin Name (45ms)"
                     const match = line.match(/^\s*([^:\d][^:]*?)\s*:\s*([\d.]+)\s*ms/i);
                     if (match) {
                         const rawName = match[1].trim();
                         const timeMs = parseFloat(match[2]);
                         if (rawName.toLowerCase() === "total" || isNaN(timeMs)) continue;
 
-                        // Find matching manifest
                         let matchedId = rawName;
                         let matchedName = rawName;
                         let version = "unknown";
@@ -251,13 +276,11 @@ export default class StartupMetricsPlugin extends Plugin {
             }
         };
 
-        // Scan existing notices
         const existingNotices = document.querySelectorAll(".notice");
         existingNotices.forEach((el) => {
             parseNoticeText(el.textContent || "", el as HTMLElement);
         });
 
-        // Observe new notices added to container
         this.noticeObserver = new MutationObserver((mutations) => {
             for (const mutation of mutations) {
                 mutation.addedNodes.forEach((node) => {
@@ -311,6 +334,8 @@ export default class StartupMetricsPlugin extends Plugin {
             await this.appendVaultFile(this.settings.historyLogPath, historyLine);
         }
 
+        console.log(`[Startup Metrics Logger] Metrics captured and saved. Total startup: ${report.timings.time_to_layout_ready_ms}ms, Plugins load: ${report.timings.plugins_combined_load_ms}ms`);
+
         // Notify user if slow plugins found
         if (this.settings.notifyOnSlowPlugins && report.ai_analysis.slow_plugins.length > 0) {
             new Notice(`[Startup Metrics] ${report.ai_analysis.slow_plugins.length} slow plugin(s) detected. Total startup: ${report.timings.time_to_layout_ready_ms}ms`, 6000);
@@ -358,7 +383,6 @@ export default class StartupMetricsPlugin extends Plugin {
         const totalAppStartupMs = Math.round(performance.now() * 10) / 10;
         const coreOverheadMs = Math.max(0, Math.round((layoutReadyMs - combinedPluginsMs) * 10) / 10);
 
-        // AI Analysis generation
         let status: "optimal" | "warning" | "critical" = "optimal";
         if (slowPlugins.length >= 4 || combinedPluginsMs > 2000) {
             status = "critical";
@@ -372,8 +396,8 @@ export default class StartupMetricsPlugin extends Plugin {
             recommendations.push(`Top bottleneck plugins: ${topSlow.map(p => `${p.name} (${p.loadTimeMs}ms)`).join(", ")}.`);
             recommendations.push("Consider using a Lazy Loader / Plugin Groups plugin to defer non-essential plugins after startup.");
         }
-        if (!this.nativeDebugNoticeDetected) {
-            recommendations.push("Enable 'Debug startup time' in Obsidian Settings > Community Plugins to provide exact cold-start millisecond measurements.");
+        if (!this.nativeDebugNoticeDetected && combinedPluginsMs === 0) {
+            recommendations.push("Enable 'Debug startup time' in Obsidian Settings > Community Plugins or ensure Startup Metrics Logger is first in load order.");
         }
         if (pluginsList.length > 30) {
             recommendations.push(`You have ${pluginsList.length} enabled plugins. Disabling unused plugins will significantly speed up vault initialization.`);
@@ -475,7 +499,7 @@ ${report.ai_analysis.recommendations.map(r => `- ${r}`).join("\n")}
 ${rows || "| - | *No enabled community plugins detected* | - | 0 ms | - | - |"}
 
 ---
-*Generated by [Startup Metrics Logger](https://github.com)*
+*Generated by [Startup Metrics Logger](https://github.com/hannesdelbeke/obsidian-startup-metrics-logger)*
 `;
     }
 
@@ -509,31 +533,24 @@ AI Instructions: Please analyze this startup breakdown and recommend specific pe
             return;
         }
 
-        new Notice(`Starting benchmark of ${enabledPlugins.length} plugins. Please do not interact with Obsidian...`, 5000);
-
-        const benchmarkResults: Map<string, number> = new Map();
+        new Notice(`Starting benchmark of ${enabledPlugins.length} plugins. Please wait...`, 5000);
 
         for (let i = 0; i < enabledPlugins.length; i++) {
             const pluginId = enabledPlugins[i];
             const manifest = pluginsObj.manifests?.[pluginId] || {};
             const pluginName = manifest.name || pluginId;
 
-            // Don't disable our own plugin during benchmark
             if (pluginId === this.manifest.id) {
-                benchmarkResults.set(pluginId, this.capturedPluginTimings.get(pluginId)?.loadTimeMs || 10);
                 continue;
             }
 
             try {
-                // Disable
                 if (typeof pluginsObj.disablePlugin === "function") {
                     await pluginsObj.disablePlugin(pluginId);
                 }
 
-                // Small pause
                 await new Promise(r => setTimeout(r, 40));
 
-                // Measure re-enable
                 const t0 = performance.now();
                 if (typeof pluginsObj.enablePlugin === "function") {
                     await pluginsObj.enablePlugin(pluginId);
@@ -541,7 +558,6 @@ AI Instructions: Please analyze this startup breakdown and recommend specific pe
                 const t1 = performance.now();
                 const loadDuration = Math.round((t1 - t0) * 100) / 100;
 
-                benchmarkResults.set(pluginId, loadDuration);
                 this.capturedPluginTimings.set(pluginId, {
                     id: pluginId,
                     name: pluginName,
@@ -566,7 +582,6 @@ AI Instructions: Please analyze this startup breakdown and recommend specific pe
             if (exists) {
                 await adapter.write(relativePath, content);
             } else {
-                // Ensure parent directory exists if any
                 const normalized = relativePath.replace(/\\/g, "/");
                 const lastSlash = normalized.lastIndexOf("/");
                 if (lastSlash !== -1) {
@@ -665,8 +680,21 @@ class StartupMetricsSettingTab extends PluginSettingTab {
                    });
             });
 
-        // Logging Settings
-        containerEl.createEl("h3", { text: "📁 Log Files & Output Formats", cls: "startup-metrics-settings-header" });
+        // Priority & Timing Settings
+        containerEl.createEl("h3", { text: "⚡ Load Priority & Auto-Capture", cls: "startup-metrics-settings-header" });
+
+        new Setting(containerEl)
+            .setName("Auto-Prioritize First In Load Order")
+            .setDesc("Automatically keeps Startup Metrics Logger at the very top (index 0) of community-plugins.json so it always initializes first and can time all subsequent plugins.")
+            .addToggle(toggle => toggle
+                .setValue(this.plugin.settings.autoPrioritizeLoadOrder)
+                .onChange(async val => {
+                    this.plugin.settings.autoPrioritizeLoadOrder = val;
+                    if (val) {
+                        await this.plugin.ensureFirstInLoadOrder();
+                    }
+                    await this.plugin.saveSettings();
+                }));
 
         new Setting(containerEl)
             .setName("Auto-log on startup")
@@ -677,6 +705,9 @@ class StartupMetricsSettingTab extends PluginSettingTab {
                     this.plugin.settings.enableAutoLogOnStartup = val;
                     await this.plugin.saveSettings();
                 }));
+
+        // Logging Settings
+        containerEl.createEl("h3", { text: "📁 Log Files & Output Formats", cls: "startup-metrics-settings-header" });
 
         new Setting(containerEl)
             .setName("Generate JSON Log (For AI & Automation)")
