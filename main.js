@@ -41,10 +41,10 @@ class StartupMetricsPlugin extends Plugin {
     }
 
     async onload() {
-        this.startupTimeOrigin = performance.timeOrigin || (performance.timing ? performance.timing.navigationStart : Date.now());
+        this.startupTimeOrigin = performance.timeOrigin || Date.now();
         await this.loadSettings();
 
-        // 1. Hook into app.plugins.loadPlugin immediately to time all subsequent plugin loads
+        // 1. Hook into internal plugin loader to time subsequent plugin loads
         this.hookPluginLoader();
 
         // 2. Ensure this plugin is at index 0 of community-plugins.json for future boots
@@ -52,15 +52,14 @@ class StartupMetricsPlugin extends Plugin {
             await this.ensureFirstInLoadOrder();
         }
 
-        // 3. Observe DOM notices to capture Obsidian's native "Debug startup time" notice if present
+        // 3. Observe DOM notices to capture native "Debug startup time" notice if present
         this.setupNoticeObserver();
 
         // 4. Register onLayoutReady to record startup completion and write logs
         this.app.workspace.onLayoutReady(() => {
             this.layoutReadyTimestamp = performance.now();
             
-            // Wait briefly for all startup notices and plugins to settle
-            setTimeout(async () => {
+            window.setTimeout(async () => {
                 await this.processStartupMetrics();
             }, 1200);
         });
@@ -115,7 +114,8 @@ class StartupMetricsPlugin extends Plugin {
     }
 
     async loadSettings() {
-        this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
+        const data = await this.loadData();
+        this.settings = Object.assign({}, DEFAULT_SETTINGS, data);
     }
 
     async saveSettings() {
@@ -134,7 +134,6 @@ class StartupMetricsPlugin extends Plugin {
                     const filtered = plugins.filter(id => id !== this.manifest.id);
                     filtered.unshift(this.manifest.id);
                     await adapter.write(cpPath, JSON.stringify(filtered, null, 2));
-                    console.log(`[Startup Metrics Logger] Repositioned '${this.manifest.id}' to index 0 in ${cpPath}`);
                 }
             }
         } catch (err) {
@@ -147,17 +146,16 @@ class StartupMetricsPlugin extends Plugin {
         if (!pluginsObj || typeof pluginsObj.loadPlugin !== "function") return;
 
         this.originalLoadPlugin = pluginsObj.loadPlugin.bind(pluginsObj);
-        const self = this;
+        const originalFn = this.originalLoadPlugin;
 
-        pluginsObj.loadPlugin = async function (id) {
+        pluginsObj.loadPlugin = async (id) => {
             const start = performance.now();
-            let result;
             try {
-                result = await self.originalLoadPlugin(id);
+                return await originalFn(id);
             } finally {
                 const duration = performance.now() - start;
                 const manifest = (pluginsObj.manifests && pluginsObj.manifests[id]) || {};
-                self.capturedPluginTimings.set(id, {
+                this.capturedPluginTimings.set(id, {
                     id,
                     name: manifest.name || id,
                     version: manifest.version || "unknown",
@@ -166,7 +164,6 @@ class StartupMetricsPlugin extends Plugin {
                     source: "interception"
                 });
             }
-            return result;
         };
     }
 
@@ -222,7 +219,7 @@ class StartupMetricsPlugin extends Plugin {
                 }
 
                 if (this.settings.autoDismissNotice && noticeEl) {
-                    setTimeout(() => {
+                    window.setTimeout(() => {
                         if (noticeEl && noticeEl.parentElement) {
                             noticeEl.remove();
                         }
@@ -233,18 +230,25 @@ class StartupMetricsPlugin extends Plugin {
 
         const existingNotices = document.querySelectorAll(".notice");
         existingNotices.forEach((el) => {
-            parseNoticeText(el.textContent || "", el);
+            if (el instanceof HTMLElement) {
+                parseNoticeText(el.textContent || "", el);
+            }
         });
 
         this.noticeObserver = new MutationObserver((mutations) => {
             for (const mutation of mutations) {
                 mutation.addedNodes.forEach((node) => {
-                    if (node instanceof HTMLElement) {
-                        if (node.classList.contains("notice")) {
-                            parseNoticeText(node.textContent || "", node);
-                        } else {
-                            const subNotices = node.querySelectorAll(".notice");
-                            subNotices.forEach((sub) => parseNoticeText(sub.textContent || "", sub));
+                    if (node.nodeType === Node.ELEMENT_NODE) {
+                        const el = node;
+                        if (el.classList && el.classList.contains("notice")) {
+                            parseNoticeText(el.textContent || "", el);
+                        } else if (el.querySelectorAll) {
+                            const subNotices = el.querySelectorAll(".notice");
+                            subNotices.forEach((sub) => {
+                                if (sub instanceof HTMLElement) {
+                                    parseNoticeText(sub.textContent || "", sub);
+                                }
+                            });
                         }
                     }
                 });
@@ -289,9 +293,6 @@ class StartupMetricsPlugin extends Plugin {
             await this.appendVaultFile(this.settings.historyLogPath, historyLine);
         }
 
-        console.log(`[Startup Metrics Logger] Metrics captured and saved. Total startup: ${report.timings.time_to_layout_ready_ms}ms, Plugins load: ${report.timings.plugins_combined_load_ms}ms`);
-
-        // Notify user if slow plugins found
         if (this.settings.notifyOnSlowPlugins && report.ai_analysis.slow_plugins.length > 0) {
             new Notice(`[Startup Metrics] ${report.ai_analysis.slow_plugins.length} slow plugin(s) detected. Total startup: ${report.timings.time_to_layout_ready_ms}ms`, 6000);
         }
@@ -347,13 +348,13 @@ class StartupMetricsPlugin extends Plugin {
         if (slowPlugins.length > 0) {
             const topSlow = pluginsList.slice(0, 3).filter(p => p.loadTimeMs > 0);
             recommendations.push(`Top bottleneck plugins: ${topSlow.map(p => `${p.name} (${p.loadTimeMs}ms)`).join(", ")}.`);
-            recommendations.push("Consider using a Lazy Loader / Plugin Groups plugin to defer non-essential plugins after startup.");
+            recommendations.push("Consider using a Lazy Loader or Plugin Groups to defer non-essential plugins after startup.");
         }
         if (!this.nativeDebugNoticeDetected && combinedPluginsMs === 0) {
-            recommendations.push("Enable 'Debug startup time' in Obsidian Settings > Community Plugins or ensure Startup Metrics Logger is first in load order.");
+            recommendations.push("Enable 'Debug startup time' in Community Plugins settings or ensure Startup Metrics Logger is first in load order.");
         }
         if (pluginsList.length > 30) {
-            recommendations.push(`You have ${pluginsList.length} enabled plugins. Disabling unused plugins will significantly speed up vault initialization.`);
+            recommendations.push(`You have ${pluginsList.length} enabled plugins. Disabling unused plugins will significantly speed up initialization.`);
         }
         if (recommendations.length === 0) {
             recommendations.push("Vault startup is fast and well-optimized!");
@@ -363,10 +364,7 @@ class StartupMetricsPlugin extends Plugin {
             ? `${slowPlugins.length} slow plugin(s) account for ${combinedPluginsMs}ms of startup delay.`
             : `Vault started in ${layoutReadyMs}ms with ${pluginsList.length} active plugins.`;
 
-        const isWin = navigator.userAgent.includes("Windows");
-        const isMac = navigator.userAgent.includes("Mac");
-        const isLinux = navigator.userAgent.includes("Linux");
-        const osName = isWin ? "Windows" : isMac ? "macOS" : isLinux ? "Linux" : "Unknown";
+        const osName = Platform.isWin ? "Windows" : Platform.isMacOS ? "macOS" : Platform.isLinux ? "Linux" : Platform.isIosApp ? "iOS" : Platform.isAndroidApp ? "Android" : "Unknown";
 
         return {
             schema_version: "1.0.0",
@@ -374,7 +372,7 @@ class StartupMetricsPlugin extends Plugin {
             environment: {
                 platform: Platform.isDesktop ? "desktop" : "mobile",
                 os: osName,
-                obsidian_version: (this.app.plugins && this.app.plugins.manifests && this.app.plugins.manifests.appVersion) || "Obsidian",
+                obsidian_version: "Obsidian",
                 is_mobile: Platform.isMobile
             },
             vault: {
@@ -411,11 +409,11 @@ class StartupMetricsPlugin extends Plugin {
             return `| ${idx + 1} | **${p.name}** (\`${p.id}\`) | \`${p.version}\` | **${p.loadTimeMs} ms** | \`${bar}\` ${p.percentageOfPluginsTime}% | ${slowBadge} |`;
         }).join("\n");
 
-        return `# ⏱️ Obsidian Startup Metrics & Performance Report
+        return `# ⏱️ Startup Metrics & Performance Report
 
 > [!TIP] AI Assistant Context
 > This file is generated automatically by **Startup Metrics Logger**.
-> Use this structured telemetry to analyze vault launch latency, diagnose slow plugins, and recommend optimization steps.
+> Use this structured telemetry to analyze launch latency, diagnose slow plugins, and recommend optimization steps.
 
 - **Timestamp:** \`${report.timestamp}\`
 - **Vault:** \`${report.vault.name}\`
@@ -430,7 +428,7 @@ class StartupMetricsPlugin extends Plugin {
 | :--- | :--- | :--- |
 | 🚀 **Time to Layout Ready** | **\`${report.timings.time_to_layout_ready_ms} ms\`** | Time from process start until workspace is fully responsive |
 | 🔌 **Total Plugin Load Time** | **\`${report.timings.plugins_combined_load_ms} ms\`** | Cumulative time spent initializing active community plugins |
-| ⚡ **Core & Indexing Overhead** | **\`${report.timings.core_overhead_estimate_ms} ms\`** | Estimated Obsidian core engine & workspace restoration time |
+| ⚡ **Core & Indexing Overhead** | **\`${report.timings.core_overhead_estimate_ms} ms\`** | Estimated core engine & workspace restoration time |
 | 🕒 **Total Startup Duration** | **\`${report.timings.total_app_startup_ms} ms\`** | Total elapsed time to full stability |
 
 ---
@@ -457,7 +455,7 @@ ${rows || "| - | *No enabled community plugins detected* | - | 0 ms | - | - |"}
     }
 
     generateAiDiagnosticPrompt(report) {
-        return `### Obsidian Vault Startup Performance Diagnostic Data
+        return `### Vault Startup Performance Diagnostic Data
 Timestamp: ${report.timestamp}
 Vault: ${report.vault.name} (${report.environment.platform} - ${report.environment.os})
 Time to Layout Ready: ${report.timings.time_to_layout_ready_ms}ms
@@ -476,7 +474,7 @@ AI Instructions: Please analyze this startup breakdown and recommend specific pe
     async runFullBenchmark() {
         const pluginsObj = this.app.plugins;
         if (!pluginsObj) {
-            new Notice("Obsidian plugin manager not accessible.");
+            new Notice("Plugin manager not accessible.");
             return;
         }
 
@@ -502,7 +500,7 @@ AI Instructions: Please analyze this startup breakdown and recommend specific pe
                     await pluginsObj.disablePlugin(pluginId);
                 }
 
-                await new Promise(r => setTimeout(r, 40));
+                await new Promise(r => window.setTimeout(r, 40));
 
                 const t0 = performance.now();
                 if (typeof pluginsObj.enablePlugin === "function") {
@@ -592,19 +590,17 @@ class StartupMetricsSettingTab extends PluginSettingTab {
         const { containerEl } = this;
         containerEl.empty();
 
-        containerEl.createEl("h2", { text: "⏱️ Startup Metrics Logger" });
-        containerEl.createEl("p", {
-            text: "This plugin tracks Obsidian's launch duration and breaks down the exact load time of every community plugin, writing structured logs designed for AI assistants and performance tuning.",
-            cls: "setting-item-description"
-        });
+        new Setting(containerEl)
+            .setName("Startup Metrics Logger")
+            .setDesc("Tracks launch duration and breaks down the exact load time of every community plugin, writing structured logs designed for AI assistants and performance tuning.")
+            .setHeading();
 
         // Quick Benchmark Box
         const benchmarkBox = containerEl.createDiv({ cls: "startup-metrics-benchmark-box" });
-        benchmarkBox.createEl("h3", { text: "🚀 Interactive Plugin Profiler", cls: "startup-metrics-settings-header" });
-        benchmarkBox.createEl("p", {
-            text: "Want to measure individual plugin load times right now without restarting? Run a live isolation benchmark.",
-            cls: "setting-item-description"
-        });
+        new Setting(benchmarkBox)
+            .setName("Interactive Profiler")
+            .setDesc("Measure individual plugin load times right now without restarting by running a live isolation benchmark.")
+            .setHeading();
 
         new Setting(benchmarkBox)
             .setName("Run Live Plugin Benchmark")
@@ -632,7 +628,9 @@ class StartupMetricsSettingTab extends PluginSettingTab {
             });
 
         // Priority & Timing Settings
-        containerEl.createEl("h3", { text: "⚡ Load Priority & Auto-Capture", cls: "startup-metrics-settings-header" });
+        new Setting(containerEl)
+            .setName("Load Priority & Auto-Capture")
+            .setHeading();
 
         new Setting(containerEl)
             .setName("Auto-Prioritize First In Load Order")
@@ -649,7 +647,7 @@ class StartupMetricsSettingTab extends PluginSettingTab {
 
         new Setting(containerEl)
             .setName("Auto-log on startup")
-            .setDesc("Automatically record and write startup metrics whenever Obsidian launches.")
+            .setDesc("Automatically record and write startup metrics whenever the application launches.")
             .addToggle(toggle => toggle
                 .setValue(this.plugin.settings.enableAutoLogOnStartup)
                 .onChange(async val => {
@@ -658,7 +656,9 @@ class StartupMetricsSettingTab extends PluginSettingTab {
                 }));
 
         // Logging Settings
-        containerEl.createEl("h3", { text: "📁 Log Files & Output Formats", cls: "startup-metrics-settings-header" });
+        new Setting(containerEl)
+            .setName("Log Files & Output Formats")
+            .setHeading();
 
         new Setting(containerEl)
             .setName("Generate JSON Log (For AI & Automation)")
@@ -724,7 +724,9 @@ class StartupMetricsSettingTab extends PluginSettingTab {
                 }));
 
         // Diagnostic Thresholds
-        containerEl.createEl("h3", { text: "⚙️ Diagnostic Thresholds & Notices", cls: "startup-metrics-settings-header" });
+        new Setting(containerEl)
+            .setName("Diagnostic Thresholds & Notices")
+            .setHeading();
 
         new Setting(containerEl)
             .setName("Slow Plugin Threshold (ms)")
@@ -732,7 +734,6 @@ class StartupMetricsSettingTab extends PluginSettingTab {
             .addSlider(slider => slider
                 .setLimits(10, 500, 10)
                 .setValue(this.plugin.settings.slowPluginThresholdMs)
-                .setDynamicTooltip()
                 .onChange(async val => {
                     this.plugin.settings.slowPluginThresholdMs = val;
                     await this.plugin.saveSettings();
@@ -750,7 +751,7 @@ class StartupMetricsSettingTab extends PluginSettingTab {
 
         new Setting(containerEl)
             .setName("Auto-dismiss Debug Startup Notice")
-            .setDesc("Automatically close Obsidian's native startup time notice popup after a delay.")
+            .setDesc("Automatically close native startup time notice popup after a delay.")
             .addToggle(toggle => toggle
                 .setValue(this.plugin.settings.autoDismissNotice)
                 .onChange(async val => {
@@ -764,7 +765,6 @@ class StartupMetricsSettingTab extends PluginSettingTab {
             .addSlider(slider => slider
                 .setLimits(1, 30, 1)
                 .setValue(this.plugin.settings.autoDismissDelaySeconds)
-                .setDynamicTooltip()
                 .onChange(async val => {
                     this.plugin.settings.autoDismissDelaySeconds = val;
                     await this.plugin.saveSettings();
